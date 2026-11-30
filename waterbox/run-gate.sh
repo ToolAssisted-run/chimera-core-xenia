@@ -345,7 +345,11 @@ fi
 #  - the same movie with the engine's own save and load before every frame
 #    shows the same picture;
 #  - with no graphics card handed over the package refuses to start and says
-#    why, and with the renderer that draws nothing it runs.
+#    why, and with the renderer that draws nothing it runs;
+#  - a project saved with the renderer "null", which the package offered
+#    until chimera issue 699, shows the default's picture when a card is
+#    handed over, and still opens when none is (it then draws nothing: a
+#    frontend that goes by the saved name hands none over).
 chimera_root="${CHIMERA_ROOT:-}"
 engine="$chimera_root/build/meson-linux/chimera-run"
 package="$chimera_root/build/Cores/xenia.chimeraCore"
@@ -357,12 +361,14 @@ if [ -z "$chimera_root" ] || [ ! -x "$engine" ] || [ ! -f "$package" ]; then
 	report "frontend:no-card" SKIP "$why"
 	report "frontend:savedata" SKIP "$why"
 	report "frontend:pads" SKIP "$why"
+	report "frontend:old-null" SKIP "$why"
 elif [ "$have_sandbox" = 0 ]; then
 	report "frontend:picture" SKIP "$why_sandbox"
 	report "frontend:states" SKIP "$why_sandbox"
 	report "frontend:no-card" SKIP "$why_sandbox"
 	report "frontend:savedata" SKIP "$why_sandbox"
 	report "frontend:pads" SKIP "$why_sandbox"
+	report "frontend:old-null" SKIP "$why_sandbox"
 else
 	# A picture that is blank is refused, whatever it is compared with, so
 	# these runs use the fastest CPU Speed too (the game shows its first
@@ -377,6 +383,7 @@ else
 	if grep -q "no Vulkan on this machine" "$work/fe-play.out"; then
 		report "frontend:picture" SKIP "no Vulkan on this machine"
 		report "frontend:states" SKIP "no Vulkan on this machine"
+		report "frontend:old-null" SKIP "no Vulkan on this machine"
 	else
 		# the engine counts frames from 0, the runner from 1
 		sandbox fe --frames $((shot + 1)) --renderer vulkan --ppm "$work/fe.ppm"
@@ -394,15 +401,30 @@ else
 		else
 			report "frontend:states" FAIL "chimera-run --rerecord exit $stated; pictures: $verdict; $(tail -1 "$work/fe-states.out")"
 		fi
+		# "null" is no longer one of the renderer's choices, and a project
+		# that still says it opens, and draws as "vulkan-hw" does with a card
+		old='{"renderer":"null","cpu_speed":"4000"}'
+		offered="$(python3 -c 'import json, sys; print(",".join(next(s["options"] for s in json.load(open(sys.argv[1]))["settings"] if s["name"] == "renderer")))' "$here/waterbox.config" 2>&1)"
+		crun_game "$package" "$game" "$work/fe.movie" --settings "$old" > "$work/fe-old-nocard.out" 2>&1
+		old_nocard=$?
+		crun_game "$package" "$game" "$work/fe.movie" --gpu --settings "$old" --screenshot "$shot=$work/fe-old.tga" > "$work/fe-old.out" 2>&1
+		old_ran=$?
+		verdict="$(python3 "$same" "$work/fe-old.tga" "$work/fe.tga" 2>&1)"; same_rc=$?
+		if [ "$offered" = "vulkan-hw" ] && [ "$old_nocard" = 0 ] && grep -q "^frames=$fe_frames" "$work/fe-old-nocard.out" \
+			&& [ "$old_ran" = 0 ] && grep -q "^frames=$fe_frames" "$work/fe-old.out" && [ "$same_rc" = 0 ]; then
+			report "frontend:old-null" PASS "the renderer's only choice is vulkan-hw; a project saved with \"null\" runs its $fe_frames frames with no card, and with one shows the default's picture at frame $shot ($verdict)"
+		else
+			report "frontend:old-null" FAIL "choices: $offered; no card: exit $old_nocard [$(tail -1 "$work/fe-old-nocard.out")]; with a card: exit $old_ran [$(tail -1 "$work/fe-old.out")]; pictures: $verdict"
+		fi
 	fi
 	crun_game "$package" "$game" "$work/fe.movie" --settings "$fast" > "$work/fe-nocard.out" 2>&1
 	refused=$?
-	crun_game "$package" "$game" "$work/fe.movie" --settings '{"renderer":"null","cpu_speed":"4000"}' --export-savedata "$work/fe-saved" > "$work/fe-null.out" 2>&1
+	crun_game "$package" "$game" "$work/fe.movie" --settings '{"renderer":"none","cpu_speed":"4000"}' --export-savedata "$work/fe-saved" > "$work/fe-null.out" 2>&1
 	ran=$?
 	if [ "$refused" != 0 ] && grep -q "The Vulkan renderer needs a device" "$work/fe-nocard.out" && [ "$ran" = 0 ] && grep -q "^frames=$fe_frames" "$work/fe-null.out"; then
 		report "frontend:no-card" PASS "with no card handed over the package refuses to start and says why (exit $refused); with the renderer that draws nothing it runs its $fe_frames frames"
 	else
-		report "frontend:no-card" FAIL "no card: exit $refused [$(tail -1 "$work/fe-nocard.out")]; renderer null: exit $ran [$(tail -1 "$work/fe-null.out")]"
+		report "frontend:no-card" FAIL "no card: exit $refused [$(tail -1 "$work/fe-nocard.out")]; renderer none: exit $ran [$(tail -1 "$work/fe-null.out")]"
 	fi
 	# What the console keeps comes out through the engine's save data export:
 	# the profile that is always signed in is there by name, with its account.
@@ -419,7 +441,7 @@ else
 	# controller, so the bars are counted: 3 with one controller, 4 with two.
 	bars() { # <how many controllers>: the bars in a recorded row
 		crun_game "$package" "$game" "$work/empty.movie" --frames 3 --record "$work/pads$1.movie" \
-			--settings "{\"renderer\":\"null\",\"cpu_speed\":\"4000\",\"pads\":\"$1\"}" > "$work/pads$1.out" 2>&1
+			--settings "{\"renderer\":\"none\",\"cpu_speed\":\"4000\",\"pads\":\"$1\"}" > "$work/pads$1.out" 2>&1
 		head -1 "$work/pads$1.movie" 2> /dev/null | tr -cd '|' | wc -c
 	}
 	one="$(bars 1)"; two="$(bars 2)"; four="$(bars 4)"
@@ -640,11 +662,11 @@ elif [ ! -s "$container" ]; then
 	report "frontend:container" SKIP "no test container (container:launch did not make one)"
 else
 	: > "$work/empty.movie"
-	crun_game "$package" "$container" "$work/empty.movie" --frames 60 --record "$work/fc.movie" --settings '{"renderer":"null","cpu_speed":"4000"}' > "$work/fc.out" 2>&1
+	crun_game "$package" "$container" "$work/empty.movie" --frames 60 --record "$work/fc.movie" --settings '{"renderer":"none","cpu_speed":"4000"}' > "$work/fc.out" 2>&1
 	fc=$?
-	crun_game "$package" "$container" "$work/empty.movie" --frames 60 --record "$work/fc-trial.movie" --settings '{"renderer":"null","cpu_speed":"4000","arcade_license":"trial"}' > "$work/fc-trial.out" 2>&1
+	crun_game "$package" "$container" "$work/empty.movie" --frames 60 --record "$work/fc-trial.movie" --settings '{"renderer":"none","cpu_speed":"4000","arcade_license":"trial"}' > "$work/fc-trial.out" 2>&1
 	fct=$?
-	crun_game "$package" "$container" "$work/empty.movie" --frames 60 --record "$work/fc-bad.movie" --settings '{"renderer":"null","cpu_speed":"4000","arcade_license":"neither"}' > "$work/fc-bad.out" 2>&1
+	crun_game "$package" "$container" "$work/empty.movie" --frames 60 --record "$work/fc-bad.movie" --settings '{"renderer":"none","cpu_speed":"4000","arcade_license":"neither"}' > "$work/fc-bad.out" 2>&1
 	fcb=$?
 	if [ "$fc" = 0 ] && grep -q "^frames=60" "$work/fc.out" && [ "$fct" = 0 ] && grep -q "^frames=60" "$work/fc-trial.out" &&
 		[ "$fcb" != 0 ] && grep -q "is not an Arcade Games setting" "$work/fc-bad.out"; then
@@ -735,8 +757,8 @@ else
 	xs() { # <name> <settings>
 		crun_game "$package" "$container" "$work/empty.movie" --frames 30 --record "$work/$1.movie" --settings "$2" > "$work/$1.out" 2>&1
 	}
-	xs xs-w '{"renderer":"null","cpu_speed":"4000","scribble_heap":"often"}'; xw=$?
-	xs xs-s '{"renderer":"null","cpu_speed":"4000","mount_scratch":true}'; xsc=$?
+	xs xs-w '{"renderer":"none","cpu_speed":"4000","scribble_heap":"often"}'; xw=$?
+	xs xs-s '{"renderer":"none","cpu_speed":"4000","mount_scratch":true}'; xsc=$?
 	if [ "$xw" != 0 ] && grep -q "scribble_heap is true or false" "$work/xs-w.out" && [ "$xsc" = 0 ] && grep -q "^frames=30" "$work/xs-s.out"; then
 		report "frontend:xenia-settings" PASS "a value of the wrong kind is refused (exit $xw); with the scratch partition mounted the run goes on"
 	else

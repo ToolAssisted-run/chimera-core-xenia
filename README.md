@@ -47,8 +47,10 @@ console signs in.
 
 ## Settings
 
-- **Renderer**: `vulkan-hw` draws on the graphics card. `null` draws nothing
-  and needs no card; the game runs exactly the same, with a black picture.
+- **Renderer**: `vulkan-hw`, Xenia's Vulkan renderer on the graphics card.
+  It is the only choice: `null`, which drew nothing, was removed. If a
+  project saved with it still shows a black picture, choose `vulkan-hw` in
+  its settings.
 - **Controllers**: how many of the four controllers are plugged in.
 - **CPU Speed**: how many million instructions the console's processor runs
   in a second. 2000, the default, is the closest to a real console; some
@@ -68,7 +70,7 @@ console signs in.
 - **Readback Resolve**: for the games that read back what the graphics card
   drew (Max Payne 3's picture is black without it). Off by default and never
   set by the New Project window: with it on, a movie depends on your
-  graphics card and does not play back with the null renderer.
+  graphics card.
 
 ## Building and testing
 

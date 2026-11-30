@@ -191,9 +191,12 @@ static int harness_parse(int argc, char **argv, int first, struct harness_opts *
 /* The settings a runner hands the core, as the frontend would. */
 static void harness_settings(const struct harness_opts *o, char *out, size_t size)
 {
+	/* --renderer null is the core's renderer "none": the one that draws
+	 * nothing, which only these runners ask for. A project's "null" is
+	 * "vulkan-hw" where there is a device (chimera issue 699). */
 	size_t n = (size_t)snprintf(out, size, "{\"renderer\":\"%s\",\"pads\":\"%d\",\"log\":\"%d\",\"trace_schedule\":\"%d\","
 	         "\"instruction_ps\":\"%lld\",\"yield_ns\":\"%lld\"",
-	         o->renderer, o->pads, o->log, o->trace_schedule, o->instruction_ps, o->yield_ns);
+	         strcmp(o->renderer, "null") ? o->renderer : "none", o->pads, o->log, o->trace_schedule, o->instruction_ps, o->yield_ns);
 	/* each --set name=value as "name":"value", which is how the core reads
 	 * a project's setting of any kind */
 	for (int i = 0; i < o->sets && n < size; i++) {

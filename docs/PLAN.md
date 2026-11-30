@@ -1512,7 +1512,8 @@ would then be one of its graphics card. Asked, the owner chose to offer
 them as settings and never set them from the list: a project is
 card-independent unless someone turns one on, and the New Project note names
 the list's value for the game. The setting's description says a movie then
-depends on the card and does not play back with the null renderer.
+depends on the card (and said, until the null renderer was removed on
+2026-11-30, that it did not play back with that renderer).
 
 Two things had to change for "fast" readback to be one machine even on one
 card. Upstream reads the copy made the frame before without waiting for the
@@ -1717,3 +1718,71 @@ not tried; the `--rerecord` run uses the same save and load path and passed.
 The game was run for 600 frames only, to its intro: nothing is said of
 playing it. The Windows build of the core was not run: the changed code is
 the non-Windows branch only, which the sandbox build uses on every system.
+
+## The renderer that draws nothing is no longer offered (user-decided, 2026-11-30, chimera#699)
+
+A user making a project saw two choices for Renderer, `vulkan-hw` and
+`null`, and asked whether `null` was meant to be there: it draws nothing,
+and the game shows a black screen. The owner decided to remove it from the
+choices, and that a project saved with it gets the default.
+
+What Chimera does with a saved value that is no longer offered: nothing.
+The engine overlays a project's settings on the package's defaults and hands
+the result to the core as it is (`composeSettings` in Chimera's
+`session.cpp`); only the settings page of the window checks a value against
+the choices, when someone picks one. So the core itself decides what an old
+`null` means. The window shows such a setting with nothing chosen in its
+list until a choice is made.
+
+What changed:
+
+- `waterbox.config` offers `vulkan-hw` only.
+- `Init` reads a saved `null` as `vulkan-hw` when a graphics device was
+  handed over, and otherwise draws nothing, as before, so the project opens.
+  The second case is Chimera's window: it asks for a device only when the
+  saved renderer's name ends in `-hw` (`requestGpu` in `session_vm.cpp`), so
+  for `null` it asks for none. There an old project stays black until
+  `vulkan-hw` is chosen in its settings. Reading `null` as Vulkan in every
+  case would have stopped such a project from opening. For the window to
+  use the default, it has to take the package's default when the saved
+  renderer is not one of the choices; that change is Chimera's and is not
+  part of this one.
+- The renderer that draws nothing stays in the core for this repository's
+  own test programs, which run most tests without a card. Their runners
+  still take `--renderer null` and hand the core `none`, a value the
+  package does not offer. Chimera's headless runner can still ask for
+  `none` in a project's settings, which the test script does for its runs
+  without a card.
+- The descriptions in all 26 language files: Renderer no longer mentions
+  `null`, and the four settings
+  that read back from the card no longer say a movie "does not play back
+  with the null renderer".
+
+The test `frontend:old-null`: the renderer's only choice is `vulkan-hw`; a
+project saying `null` runs without a card, and with one its picture at
+frame 80 is the picture of the same movie with `vulkan-hw`.
+
+**Measured** (Mirror's Edge, CPU Speed 4000, default settings, 300 frames,
+in the sandbox, on llvmpipe, Mesa's software Vulkan driver; not on a real
+card). With and without the Vulkan renderer, the time, thread switches,
+controller reads, sound and memory checksums are the same at frames 60,
+120, 180, 240 and 300. Only the picture differs. For this run, the renderer
+change does not make a movie play differently. No movie recorded with
+`null` by an older package was played, and no other game was compared.
+
+**States do not carry over.** The machine as it starts is not the same one
+with a graphics device as without: a state saved after frame 120 with
+either renderer was refused by miniBox with the other ("this state was made
+by another machine"). It is not loaded wrongly. Chimera's id for a
+project's stored states (its greenzone) includes miniBox's checksum of the
+started machine (`historyId` in `session.cpp`), so it should discard states
+of the other kind and make them again by playing the movie. That part was
+read in the source, not tried in the window. A state saved by an older
+build of the core is refused in any case, because `core.wbx` is different.
+
+**The test, broken on purpose**, with the package built again each time.
+With a saved `null` always drawing nothing, `frontend:old-null` failed:
+921,600 of 921,600 pixels differed. With a saved `null` always Vulkan, it
+failed because the run with no card was refused (exit 2). The other five
+tests in that part of the script passed both times. With the source put
+back, the package was byte for byte the one that had passed.

@@ -306,11 +306,18 @@ CORE_EXPORT int Init(void) {
   const std::string settings = read_file("settings");
   chimera_xenia::Options options;
   // "vulkan-hw": named so that a frontend knows to hand the graphics device
-  // over. The gate's runners say "vulkan".
+  // over. It is the only renderer the package offers. "null", the renderer
+  // that draws nothing, was offered until 2026-11-30 (chimera issue 699): a
+  // project saved with it gets "vulkan-hw", the default, when a graphics
+  // device was handed over. A frontend that goes by the saved name hands
+  // none over for "null"; the project must still open there, so it draws
+  // nothing, as it did. The test programs' runners say "none" for the
+  // renderer that draws nothing, device or not, and "vulkan" for
+  // "vulkan-hw".
   const std::string renderer = json_string(settings, "renderer");
-  if (renderer == "vulkan-hw" || renderer == "vulkan") {
+  if (renderer == "vulkan-hw" || renderer == "vulkan" || (renderer == "null" && g_bridge)) {
     options.renderer = "vulkan";
-  } else if (renderer == "null" || renderer.empty()) {
+  } else if (renderer == "none" || renderer == "null" || renderer.empty()) {
     options.renderer = "null";
   } else {
     g_error = std::string("error.bad_renderer" TEXT_ARG) + renderer;
