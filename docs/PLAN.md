@@ -1746,7 +1746,11 @@ What changed:
   case would have stopped such a project from opening. For the window to
   use the default, it has to take the package's default when the saved
   renderer is not one of the choices; that change is Chimera's and is not
-  part of this one.
+  part of this one. On 2026-12-01 the owner decided not to make it (user-decided,
+  2026-12-01, chimera#699): Chimera stays as it is, so a project saved with
+  `null` stays black in the window until `vulkan-hw` is chosen in its settings.
+  The other choices were to ask for a device when the saved renderer is no
+  longer offered, and to replace such a value in the engine.
 - The renderer that draws nothing stays in the core for this repository's
   own test programs, which run most tests without a card. Their runners
   still take `--renderer null` and hand the core `none`, a value the
