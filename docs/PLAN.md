@@ -1888,4 +1888,61 @@ one of Xenia's own threads, which is ordinary guest memory (the sandbox's two
 stacks of its own are in no state). This was read from the states, not
 traced to the code that wrote it. It is a matter for miniBox (its
 `tripguard.c` already says that a handler without an alternate stack writes
-host data into guest memory), not for this core, and it is put to Chimera. Until it is fixed, `frontend:turbo-states` fails where the game is.
+host data into guest memory), not for this core, and it was put to
+Chimera. Chimera fixed it; the next section has the measurements.
+
+## The host's bytes are out of the states (2026-12-12)
+
+The section above left 10 to 28 bytes that Chimera's turbo states check
+still found, all host addresses and a saved floating point state written
+into guest memory. Chimera 414da0c9 (Chimera #810 and #811, miniBox #24 and
+#25) changed the sandbox so that a state holds nothing of the host process
+that stored it: the frame the sandbox builds on a guest stack when it
+handles a fault keeps the guest's own registers, and the host's vector
+registers are cleared on every way into guest code. Nothing in this core
+changed. The package was built again from this commit against miniBox
+d675069 (the one Chimera 414da0c9 uses) and measured.
+
+**Measured** (jaffanator01, Chimera's build container, Chimera 414da0c9,
+`--gpu` on lavapipe from Mesa 25.2.8; no real card; Mirror's Edge with a
+movie in which nothing is pressed):
+
+- Two straight runs from power-on in two processes, 600 frames at CPU
+  Speed 2000: the states at frames 300 and 600 are the same (0 bytes apart;
+  392,099,293 and 392,603,101 bytes). Before: 45 bytes in 11 places at
+  frame 300.
+- The turbo states check on the same movie, at frames 300 and 600: the
+  same (states of 392,119,773 and 392,623,581 bytes; 4 runs of 600 frames
+  in 97 s). Before: 27 bytes in 7 places and 18 in 5. A copy of
+  `chimera-run` that keeps the states it compares found 0 bytes between a
+  drawn and an undrawn run, and 0 between two drawn runs, at both frames.
+- The test's own check (the 100-frame movie at CPU Speed 4000, frames 90
+  and 100): the same (4 runs in 36 s). Before: 27 and 10 bytes.
+- The package measured in the section above, built before Chimera's change
+  (from this core's change before it was committed, with miniBox 6cf5975),
+  passes that check too when Chimera 414da0c9 runs it: the bytes were taken
+  away by the sandbox's host side, which Chimera loads, not by building
+  this core again.
+- The test broken on purpose: the package from before the section above
+  (commit cd1f953) fails it, 35,961,514 bytes in 13,152 places at frame 90,
+  the heap's records (`mal`) named first.
+- Against a straight run (the bus's fingerprints after 600 frames, and the
+  last picture): the same with a state every 100 frames, the same with one
+  rewind to frame 450, and the same after loading frame 450's state in a new
+  process and playing 149 frames. (`--save-state-file 450` stores the state
+  after frame 450 counted from 0, that is after 451 frames; played 150
+  frames, one too many, the fingerprints differ in 128 bytes.)
+- The test script, with the game, `CHIMERA_ROOT` and DuckTales: Remastered
+  for `frontend:full-hd`: 36 passed, 0 failed, 1 skipped (`game:spin-lock`:
+  no Dead or Alive 4 image here). `frontend:turbo-states` passed. Chimera's
+  package checks (`test-packages`) passed. The instruction tests on the
+  native build: 142,097 passed and 28,320 failed, the same list of failures
+  (sha256 d1195e69efa280d0...) as the build before.
+
+On CI the test is skipped, and says why: it needs Mirror's Edge, which
+CI does not have and may not be given. So the workflow is unchanged.
+
+**Still open.** A real graphics card was not measured. The checks ran
+with one game and a movie in which nothing is pressed. What the section
+above measured of Turbo's cost (a frame without the picture costs about
+what a frame with it does, on lavapipe) is unchanged.
