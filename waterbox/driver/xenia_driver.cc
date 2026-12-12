@@ -96,19 +96,41 @@ struct Machine {
   // whether the last frame ended with the renderer's thread parked where
   // the renderer can be made again
   bool renderer_quiet = false;
-  // the device the renderer's objects were made on; zero natively
-  uint64_t device = 0;
   // make the renderer again: because it was asked, or because the device is
   // another one (and then the old one answers nothing)
   bool remake = false;
   bool remake_device_gone = false;
-  // the last picture read back
   bool vulkan = false;
-  bool rendering = true;
-  std::vector<uint32_t> video;
-  int video_width = 0, video_height = 0;
 };
 Machine* g_machine = nullptr;
+
+// What no savestate holds (ECL_INVISIBLE): the picture handed out, its size,
+// whether the frontend wants it (SetRenderingEnabled), and the device the
+// renderer's objects were made on.
+//
+// With Chimera's Turbo seek the frontend runs frames without the picture and
+// stores states on the way, and its state history check compares them byte
+// for byte with states stored on the same frames played with the picture
+// (Chimera's turbo states check, chimera-run --check-turbo-states). So the
+// picture, which every frame that is drawn writes whole and nothing reads,
+// and the switch are kept out of the state. The device is new after every
+// load (Chimera gives a renderer on the card a new one each time, owner
+// 2026-12-11), so a state holding it was different after each load of the
+// same state; out of the state, after a load it still holds the device from
+// before the load, which is never the new one, and the renderer is made again
+// as before.
+#ifdef CHIMERA_GUEST
+#define DRIVER_INVISIBLE __attribute__((section(".ldata.invis")))
+#else
+#define DRIVER_INVISIBLE
+#endif
+// the largest picture an Xbox 360 sends (waterbox.config)
+constexpr uint32_t VIDEO_MAX_W = 1920, VIDEO_MAX_H = 1080;
+DRIVER_INVISIBLE uint32_t g_video[VIDEO_MAX_W * VIDEO_MAX_H];
+DRIVER_INVISIBLE int g_video_width = 0, g_video_height = 0;
+DRIVER_INVISIBLE bool g_rendering = true;
+// zero natively
+DRIVER_INVISIBLE uint64_t g_device = 0;
 
 // The machine's calendar, for its filesystem: it is switched on at
 // 2010-01-01 00:00:00 UTC, as the scheduler has it.
@@ -596,7 +618,7 @@ bool switch_on(const Options& options, std::string& error) {
     }
   }
 
-  m.device = device_now();
+  g_device = device_now();
   return true;
 }
 }  // namespace
@@ -875,7 +897,7 @@ void remake_now() {
   m.remake = false;
   m.remake_device_gone = false;
   m.emulator->graphics_system()->command_processor()->ChimeraRemakeContext(!gone);
-  m.device = device_now();
+  g_device = device_now();
 }
 
 }  // namespace
@@ -903,7 +925,7 @@ void frame() {
   if (m.vulkan) {
     // A savestate was loaded: the device is another one, and what the
     // renderer holds names nothing on it.
-    if (device_now() != m.device) {
+    if (device_now() != g_device) {
       m.remake = true;
       m.remake_device_gone = true;
     }
@@ -946,18 +968,30 @@ void frame() {
 
   // The picture: what the program last showed, copied out of the presenter's
   // image by the device. Asked from this thread while every other is parked.
-  if (m.vulkan && m.rendering) {
+  //
+  // Read back on EVERY frame, drawn or not; only the copy into the picture
+  // handed out is skipped when the frontend does not want it. The read back
+  // makes objects on the device, maps memory and allocates on the heap, all
+  // of which a state holds: done only on drawn frames, it left a state
+  // stored during a Turbo seek about 46 MB different from one stored on the
+  // same frame played drawn (Mirror's Edge, frames 300 and 600). This follows
+  // Chimera's owner's choice for cores that draw on the card ("always draw",
+  // 2026-12-11).
+  if (m.vulkan) {
     xe::ui::Presenter* presenter = gs ? gs->presenter() : nullptr;
     xe::ui::RawImage image;
     if (presenter && presenter->CaptureGuestOutput(image) && image.width && image.height) {
-      m.video.resize(size_t(image.width) * image.height);
-      m.video_width = static_cast<int>(image.width);
-      m.video_height = static_cast<int>(image.height);
-      for (uint32_t y = 0; y < image.height; y++) {
-        const uint8_t* row = image.data.data() + size_t(y) * image.stride;
-        uint32_t* out = m.video.data() + size_t(y) * image.width;
-        for (uint32_t x = 0; x < image.width; x++) {
-          out[x] = 0xFF000000u | uint32_t(row[x * 4]) << 16 | uint32_t(row[x * 4 + 1]) << 8 | row[x * 4 + 2];
+      const uint32_t width = std::min<uint32_t>(image.width, VIDEO_MAX_W);
+      const uint32_t height = std::min<uint32_t>(image.height, VIDEO_MAX_H);
+      g_video_width = static_cast<int>(width);
+      g_video_height = static_cast<int>(height);
+      if (g_rendering) {
+        for (uint32_t y = 0; y < height; y++) {
+          const uint8_t* row = image.data.data() + size_t(y) * image.stride;
+          uint32_t* out = g_video + size_t(y) * width;
+          for (uint32_t x = 0; x < width; x++) {
+            out[x] = 0xFF000000u | uint32_t(row[x * 4]) << 16 | uint32_t(row[x * 4 + 1]) << 8 | row[x * 4 + 2];
+          }
         }
       }
     }
@@ -965,15 +999,13 @@ void frame() {
 }
 
 const uint32_t* video(int& width, int& height) {
-  width = g_machine ? g_machine->video_width : 0;
-  height = g_machine ? g_machine->video_height : 0;
-  return g_machine && !g_machine->video.empty() ? g_machine->video.data() : nullptr;
+  width = g_machine ? g_video_width : 0;
+  height = g_machine ? g_video_height : 0;
+  return g_machine && g_video_width ? g_video : nullptr;
 }
 
 void set_rendering(bool on) {
-  if (g_machine) {
-    g_machine->rendering = on;
-  }
+  g_rendering = on;
 }
 
 bool input_was_read() { return g_machine && g_machine->input_read; }

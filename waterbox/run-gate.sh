@@ -349,7 +349,10 @@ fi
 #  - a project saved with the renderer "null", which the package offered
 #    until chimera issue 699, shows the default's picture when a card is
 #    handed over, and still opens when none is (it then draws nothing: a
-#    frontend that goes by the saved name hands none over).
+#    frontend that goes by the saved name hands none over);
+#  - the movie played drawing every frame and drawing none, as Chimera's
+#    Turbo seek runs it, stores the same states (Chimera's turbo states
+#    check).
 chimera_root="${CHIMERA_ROOT:-}"
 engine="$chimera_root/build/meson-linux/chimera-run"
 package="$chimera_root/build/Cores/xenia.chimeraCore"
@@ -362,6 +365,7 @@ if [ -z "$chimera_root" ] || [ ! -x "$engine" ] || [ ! -f "$package" ]; then
 	report "frontend:savedata" SKIP "$why"
 	report "frontend:pads" SKIP "$why"
 	report "frontend:old-null" SKIP "$why"
+	report "frontend:turbo-states" SKIP "$why"
 elif [ "$have_sandbox" = 0 ]; then
 	report "frontend:picture" SKIP "$why_sandbox"
 	report "frontend:states" SKIP "$why_sandbox"
@@ -369,6 +373,7 @@ elif [ "$have_sandbox" = 0 ]; then
 	report "frontend:savedata" SKIP "$why_sandbox"
 	report "frontend:pads" SKIP "$why_sandbox"
 	report "frontend:old-null" SKIP "$why_sandbox"
+	report "frontend:turbo-states" SKIP "$why_sandbox"
 else
 	# A picture that is blank is refused, whatever it is compared with, so
 	# these runs use the fastest CPU Speed too (the game shows its first
@@ -384,6 +389,7 @@ else
 		report "frontend:picture" SKIP "no Vulkan on this machine"
 		report "frontend:states" SKIP "no Vulkan on this machine"
 		report "frontend:old-null" SKIP "no Vulkan on this machine"
+		report "frontend:turbo-states" SKIP "no Vulkan on this machine"
 	else
 		# the engine counts frames from 0, the runner from 1
 		sandbox fe --frames $((shot + 1)) --renderer vulkan --ppm "$work/fe.ppm"
@@ -415,6 +421,18 @@ else
 			report "frontend:old-null" PASS "the renderer's only choice is vulkan-hw; a project saved with \"null\" runs its $fe_frames frames with no card, and with one shows the default's picture at frame $shot ($verdict)"
 		else
 			report "frontend:old-null" FAIL "choices: $offered; no card: exit $old_nocard [$(tail -1 "$work/fe-old-nocard.out")]; with a card: exit $old_ran [$(tail -1 "$work/fe-old.out")]; pictures: $verdict"
+		fi
+		# Chimera's Turbo seek runs frames without the picture and stores
+		# states on the way; its check plays the movie drawing every frame
+		# and drawing none, and the states stored at these frames must be
+		# the same bytes (chimera-run --check-turbo-states, Chimera
+		# 2026-12-10). The picture is on the screen from frame 80.
+		crun_game "$package" "$game" "$work/fe.movie" --gpu --settings "$fast" --check-turbo-states 90,100 > "$work/fe-turbo.out" 2>&1
+		turbo=$?
+		if [ "$turbo" = 0 ] && [ "$(grep -c '^turbo-states frame [0-9]*: the same' "$work/fe-turbo.out")" = 2 ]; then
+			report "frontend:turbo-states" PASS "the movie played drawing every frame and drawing none, as a Turbo seek runs it: the same states at frames 90 and 100"
+		else
+			report "frontend:turbo-states" FAIL "chimera-run --check-turbo-states exit $turbo: $(grep -m1 'differs' "$work/fe-turbo.out" || tail -1 "$work/fe-turbo.out")"
 		fi
 	fi
 	crun_game "$package" "$game" "$work/fe.movie" --settings "$fast" > "$work/fe-nocard.out" 2>&1

@@ -443,8 +443,10 @@ CORE_EXPORT int GetVideoHeight(void) {
   return chimera_xenia::video(w, h) ? h : SCREEN_H;
 }
 
-// Turbo (the frontend's fast-forward and seeks): off, the picture is not
-// read back. The machine draws all the same.
+// Turbo (the frontend's fast-forward and seeks): off, the picture read back
+// is not copied into the one handed out. The machine draws, and the picture
+// is read back, all the same: the read back leaves its mark on the heap and
+// the device's objects, which a state holds (xenia_driver.cc, frame()).
 CORE_EXPORT void SetRenderingEnabled(int on) { chimera_xenia::set_rendering(on != 0); }
 
 CORE_EXPORT int16_t* GetAudio(void) {

@@ -120,8 +120,10 @@ which waits by reading the clock in a loop still gives way to the others
   settings is refused, and the scratch partition does not stop a run;
 - with `CHIMERA_ROOT` set, the package in Chimera's headless runner
   (`chimera-run`): the picture, the picture with savestates, the refusal to
-  start with no graphics card, the save data export, and that a movie has
-  columns only for the controllers that are plugged in.
+  start with no graphics card, the save data export, that a movie has
+  columns only for the controllers that are plugged in, and Chimera's turbo
+  states check: the movie played drawing every frame and drawing none, as a
+  Turbo seek runs it, stores the same states (`frontend:turbo-states`).
 
 One test needs another game: Dead or Alive 4, as a disc image in
 `tests/roms/spin-lock/` or named by `XENIA_TEST_SPIN_LOCK_GAME`

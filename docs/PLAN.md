@@ -1790,3 +1790,102 @@ With a saved `null` always drawing nothing, `frontend:old-null` failed:
 failed because the run with no card was refused (exit 2). The other five
 tests in that part of the script passed both times. With the source put
 back, the package was byte for byte the one that had passed.
+
+## The picture and the device are in no state (2026-12-12)
+
+Chimera's Turbo seek runs frames without the picture
+(`SetRenderingEnabled(0)`) and stores states on the way, and TAStudio's
+state history check compares those states, byte for byte, with states
+stored on the same frames played with the picture. Chimera's check for
+this, `chimera-run --check-turbo-states`, found about 46 MB in about 15,000
+places of the heap (Mirror's Edge, `--gpu` on lavapipe, Mesa's software
+Vulkan driver, a movie of 600 frames with nothing pressed, frames 300 and
+600: 45,992,703 bytes in 15,152 places and 43,482,036 in 15,103). The
+console's memory was the same; the core's own memory was not:
+
+- The picture was read back from the device only on frames that are drawn.
+  The read back makes a buffer, a command pool and a fence on the device,
+  maps memory and allocates the image on the heap, so a frame that skipped
+  it left the heap, the bridge's objects and every allocation after it in
+  other places.
+- The picture handed out (`Machine::video`, a vector on the heap) and its
+  size were written only on those frames, and the drawing switch
+  (`Machine::rendering`) was in the machine.
+
+What changed (`waterbox/driver/xenia_driver.cc`):
+
+- The picture is read back on EVERY frame, drawn or not; only the copy into
+  the picture handed out is skipped when the frontend does not want it. This
+  follows the owner's choice for cores that draw on the card ("always
+  draw", Chimera, 2026-12-11). The other way, changing the presenter so that
+  the read back writes into memory no state holds with no heap allocation,
+  was not taken: it would still have to make the same objects on the device
+  and map the same memory, which a state holds, so it could not skip the
+  read back either, and it would have meant a change to upstream's presenter
+  in patch 0001 for the one conversion it saves.
+- The picture handed out, its size and the drawing switch are
+  `ECL_INVISIBLE`: a fixed 1920x1080 array (the largest picture an Xbox 360
+  sends, what the package declares; a larger one would be cut to it) and
+  two numbers, made with the core, not on the heap. The size is worked out
+  on every frame.
+- The device the renderer's objects were made on (`Machine::device`) is
+  `ECL_INVISIBLE` too, as Chimera asks of every core that draws on the card
+  (owner, 2026-12-11): Chimera gives the renderer a new device with a new id
+  after every load, so a state holding the id was different after each load
+  of the same state. After a load the variable still holds the id from
+  before it, which is never the new one, so the renderer is still made
+  again; in a fresh process it holds the id that process started with,
+  which is not the loaded one either.
+
+The test script has a new test, `frontend:turbo-states`: the 100-frame movie
+of the other `frontend:` tests (CPU Speed 4000), checked at frames 90 and
+100. It needs the game, so on CI, which has none, it is skipped.
+
+**Measured** (jaffanator01, Chimera's build container, `--gpu` on lavapipe
+from Mesa 25.2.8; no real card; Chimera 99aae0d5, miniBox 6cf5975):
+
+- The check, a movie of 600 frames with nothing pressed (CPU Speed 2000),
+  at frames 300 and 600. Before: 45,992,703 bytes in 15,152 places and
+  43,482,036 in 15,103, the first named `mal` (the heap's own records).
+  After: 27 bytes in 7 places and 18 in 5 (what is left is below). Each
+  check took 97 s before and 128 s after.
+- The test's own check (the 100-frame movie at CPU Speed 4000, at frames 90
+  and 100), run on the package built from `main` as the test broken on
+  purpose: 35,961,535 and 36,117,902 bytes, `mal` named first. With the
+  change: 27 and 10 bytes, the places below.
+- A state after frame 300: 396,162,571 bytes drawn and 392,472,075 undrawn
+  before; 392,099,293 either way after (the picture is no longer on the
+  heap: 4,063,278 bytes less than a drawn one).
+- Turbo costs more. 600 frames in `chimera-run`, three runs each, taking
+  turns, on a machine shared with other jobs: without the picture 21.4,
+  17.8 and 17.6 s before, 39.7, 30.6 and 30.8 s after; with the picture
+  37.3, 30.9 and 31.3 s before, 43.5, 31.5 and 31.8 s after. On lavapipe a
+  frame without the picture now costs what a frame with it does: the read
+  back is nearly all of the cost, and the copy that is still skipped is a
+  small part of it. A real card was not measured.
+- Against a straight run (the bus's fingerprints after 600 frames, and the
+  last picture): the same with a state every 100 frames, the same with one
+  rewind to frame 450, and the same after loading frame 450's state in a
+  fresh process and playing on to frame 600.
+- The test script, with the game and `CHIMERA_ROOT`: 35 passed, 1 failed
+  (`frontend:turbo-states`, for what is left, below), 1 skipped
+  (`game:spin-lock`: no Dead or Alive 4 image here). `frontend:full-hd`
+  ran, with DuckTales: Remastered, and passed (the 1920x1080 picture).
+  Chimera's package checks (`test-packages`) passed.
+
+**What is left, and is not this core's.** With the change, the check still
+finds 10 to 28 bytes in 3 to 8 places that differ. They differ in the
+same places between two runs that are BOTH drawn, and between two straight
+runs from power-on in two processes, with no load and no Turbo at all (45
+bytes in 11 places at frame 300). Read out of the states, they are host
+addresses: host heap pointers (`0x5f8d...` in one process, `0x59f3...` in
+the other), a host stack address (`0x7ffc...` and `0x7ffd...`), and, at the
+start of one stretch, a host code address followed by the layout of a
+processor's saved floating point state (control word 0x037f, MXCSR 0x1f80,
+MXCSR mask 0x0002ffff). That looks like what Linux writes when it delivers
+a signal on the stack a thread is on: a signal frame landing on the stack of
+one of Xenia's own threads, which is ordinary guest memory (the sandbox's two
+stacks of its own are in no state). This was read from the states, not
+traced to the code that wrote it. It is a matter for miniBox (its
+`tripguard.c` already says that a handler without an alternate stack writes
+host data into guest memory), not for this core, and it is put to Chimera. Until it is fixed, `frontend:turbo-states` fails where the game is.
